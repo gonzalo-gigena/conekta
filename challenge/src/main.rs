@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use axum::{
     Json, Router,
     extract::{Path, Query},
@@ -8,6 +10,10 @@ use axum::{
 
 use serde::Deserialize;
 use serde_json::{Value, json};
+
+use sqlx::{PgPool, postgres::PgPoolOptions};
+
+use tokio::net::TcpListener;
 
 enum ApiError {
     NotFound,
@@ -96,11 +102,29 @@ fn create_app() -> Router {
 
 #[tokio::main]
 async fn main() {
+    //load env variables
+    dotenvy::dotenv().ok(); // .env optional, compose injects env vars
+
+    // set env variables
+    let server_address = std::env::var("SERVER_ADDRESS").unwrap_or("0.0.0.0:3000".to_string());
+    let database_url = std::env::var("DATABASE_URL").expect("DATABASE_URL not fount the env file");
+
+    //connect to database
+    let db_pool = PgPoolOptions::new()
+        .max_connections(64)
+        .acquire_timeout(Duration::from_secs(5))
+        .connect(&database_url)
+        .await
+        .expect("can't connect to database");
+
     // build our application with a single route
     let app = create_app();
 
     // run our app with hyper, listening globally on port 3000
-    let address = "0.0.0.0:3000";
-    let listener = tokio::net::TcpListener::bind(address).await.unwrap();
-    axum::serve(listener, app).await.unwrap();
+    let listener = TcpListener::bind(server_address)
+        .await
+        .expect("Could not create tcp listener");
+    axum::serve(listener, app)
+        .await
+        .expect("Error serving application");
 }
