@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use axum::{
     Json, Router,
-    extract::{Path, Query},
+    extract::{Path, Query, State},
     http::StatusCode,
     response::IntoResponse,
     routing::get,
@@ -11,7 +11,7 @@ use axum::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use sqlx::{PgPool, postgres::PgPoolOptions};
+use sea_orm::{ConnectOptions, Database, DatabaseConnection};
 
 use tokio::net::TcpListener;
 
@@ -39,10 +39,16 @@ impl IntoResponse for ApiError {
     }
 }
 
-async fn health_check() -> impl IntoResponse {
-    Json(json!({
+#[derive(Clone)]
+struct AppState {
+    db: DatabaseConnection, // a pool, cheap to clone
+}
+
+async fn health_check(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
+    state.db.ping().await.map_err(|_| ApiError::InternalError)?;
+    Ok(Json(json!({
         "status": "ok"
-    }))
+    })))
 }
 
 async fn company_balance(Path(company_id): Path<String>) -> Result<Json<Value>, ApiError> {
@@ -89,7 +95,7 @@ async fn company_dispersions_by_date(
     })))
 }
 
-fn create_app() -> Router {
+fn create_app(state: AppState) -> Router {
     //Router::new().route("/health", get(health_check))
     Router::new()
         .route("/health", get(health_check))
@@ -98,6 +104,7 @@ fn create_app() -> Router {
             "/companies/{company_id}/dispersions",
             get(company_dispersions_by_date),
         )
+        .with_state(state)
 }
 
 #[tokio::main]
@@ -110,15 +117,16 @@ async fn main() {
     let database_url = std::env::var("DATABASE_URL").expect("DATABASE_URL not fount the env file");
 
     //connect to database
-    let db_pool = PgPoolOptions::new()
+    let mut db_options = ConnectOptions::new(database_url);
+    db_options
         .max_connections(64)
-        .acquire_timeout(Duration::from_secs(5))
-        .connect(&database_url)
+        .acquire_timeout(Duration::from_secs(5));
+    let db = Database::connect(db_options)
         .await
         .expect("can't connect to database");
 
     // build our application with a single route
-    let app = create_app();
+    let app = create_app(AppState { db });
 
     // run our app with hyper, listening globally on port 3000
     let listener = TcpListener::bind(server_address)
