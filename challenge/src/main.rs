@@ -1,4 +1,6 @@
 mod endpoints;
+mod entities;
+mod migration;
 
 use std::time::Duration;
 
@@ -14,6 +16,8 @@ use serde_json::json;
 use sea_orm::{ConnectOptions, Database, DatabaseConnection};
 
 use endpoints::{balance, dispersions, health};
+
+use sea_orm_migration::MigratorTrait;
 
 use tokio::net::TcpListener;
 
@@ -78,6 +82,11 @@ async fn main() {
     let db = Database::connect(db_options)
         .await
         .expect("can't connect to database");
+
+    // apply pending migrations (creates the transactions table)
+    migration::Migrator::up(&db, None)
+        .await
+        .expect("failed to run migrations");
 
     // build our application with a single route
     let app = create_app(AppState { db });
