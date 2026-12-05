@@ -1,20 +1,33 @@
 //! GET /companies/{company_id}/balance
 
-use axum::{Json, extract::Path};
+use axum::{
+    Json,
+    extract::{Path, State},
+};
+use chrono::{FixedOffset, SecondsFormat, Utc};
 use serde_json::{Value, json};
 
-use crate::ApiError;
+use crate::{ApiError, AppState, entities::balance};
 
-pub async fn company_balance(Path(company_id): Path<String>) -> Result<Json<Value>, ApiError> {
-    if company_id != "cmp_123" {
-        return Err(ApiError::NotFound);
-    }
+/// Read-only, so no company lock (see balance::get). 404 if the company has no transactions.
+pub async fn company_balance(
+    State(state): State<AppState>,
+    Path(company_id): Path<String>,
+) -> Result<Json<Value>, ApiError> {
+    // Mexico City is UTC-6 all year since 2022 (no DST). Add chrono-tz if other zones show up.
+    let mx = FixedOffset::west_opt(6 * 3600).unwrap();
+    let hoy = Utc::now().with_timezone(&mx).date_naive();
+
+    let b = balance::get(&state.db, &company_id, hoy)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+
     Ok(Json(json!({
-        "company_id": "cmp_123",
-        "saldo_total": 1250000,
-        "saldo_disponible": 800000,
-        "saldo_pendiente": 450000,
-        "actualizado_al": "2026-12-01T14:32:10.123-06:00",
-        "ultima_transaccion_id": "txn_98765"
-        } )))
+        "company_id": company_id,
+        "saldo_total": b.saldo_total,
+        "saldo_disponible": b.saldo_disponible, // dispersions not subtracted yet
+        "saldo_pendiente": b.saldo_pendiente,
+        "actualizado_al": b.actualizado_al.with_timezone(&mx).to_rfc3339_opts(SecondsFormat::Millis, false),
+        "ultima_transaccion_id": b.ultima_transaccion_id,
+    })))
 }

@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 use crate::{ApiError, AppState};
 
 pub async fn health_check(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
+    //check the db is healthy
     sqlx::query("SELECT 1")
         .execute(&state.db)
         .await.map_err(|_| ApiError::InternalError)?;
