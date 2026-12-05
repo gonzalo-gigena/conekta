@@ -8,14 +8,14 @@ use axum::{
     Json, Router,
     http::StatusCode,
     response::IntoResponse,
-    routing::get,
+    routing::{get, post},
 };
 
 use serde_json::json;
 
-use sea_orm::{ConnectOptions, Database, DatabaseConnection};
+use sea_orm::{ConnectOptions, Database, DatabaseConnection, DbErr};
 
-use endpoints::{balance, dispersions, health};
+use endpoints::{balance, dispersions, health, transactions};
 
 use sea_orm_migration::MigratorTrait;
 
@@ -45,6 +45,13 @@ impl IntoResponse for ApiError {
     }
 }
 
+impl From<DbErr> for ApiError {
+    fn from(err: DbErr) -> Self {
+        eprintln!("database error: {err}");
+        ApiError::InternalError
+    }
+}
+
 #[derive(Clone)]
 struct AppState {
     db: DatabaseConnection, // a pool, cheap to clone
@@ -54,6 +61,7 @@ fn create_app(state: AppState) -> Router {
     //Router::new().route("/health", get(health_check))
     Router::new()
         .route("/health", get(health::health_check))
+        .route("/transactions", post(transactions::create_transaction))
         .route(
             "/companies/{company_id}/balance",
             get(balance::company_balance),
