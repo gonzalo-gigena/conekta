@@ -1,6 +1,5 @@
 mod endpoints;
 mod entities;
-mod migration;
 
 use std::time::Duration;
 
@@ -13,11 +12,9 @@ use axum::{
 
 use serde_json::json;
 
-use sea_orm::{ConnectOptions, Database, DatabaseConnection, DbErr};
+use sqlx::{PgPool, postgres::PgPoolOptions};
 
 use endpoints::{balance, dispersions, health, transactions};
-
-use sea_orm_migration::MigratorTrait;
 
 use tokio::net::TcpListener;
 
@@ -45,8 +42,8 @@ impl IntoResponse for ApiError {
     }
 }
 
-impl From<DbErr> for ApiError {
-    fn from(err: DbErr) -> Self {
+impl From<sqlx::Error> for ApiError {
+    fn from(err: sqlx::Error) -> Self {
         eprintln!("database error: {err}");
         ApiError::InternalError
     }
@@ -54,7 +51,7 @@ impl From<DbErr> for ApiError {
 
 #[derive(Clone)]
 struct AppState {
-    db: DatabaseConnection, // a pool, cheap to clone
+    db: PgPool, // a pool, cheap to clone
 }
 
 fn create_app(state: AppState) -> Router {
@@ -83,16 +80,16 @@ async fn main() {
     let database_url = std::env::var("DATABASE_URL").expect("DATABASE_URL not fount the env file");
 
     //connect to database
-    let mut db_options = ConnectOptions::new(database_url);
-    db_options
+    let db = PgPoolOptions::new()
         .max_connections(64)
-        .acquire_timeout(Duration::from_secs(5));
-    let db = Database::connect(db_options)
+        .acquire_timeout(Duration::from_secs(5))
+        .connect(&database_url)
         .await
         .expect("can't connect to database");
 
-    // apply pending migrations (creates the transactions table)
-    migration::Migrator::up(&db, None)
+    // apply pending migrations/*.sql (embedded in the binary at compile time)
+    sqlx::migrate!()
+        .run(&db)
         .await
         .expect("failed to run migrations");
 
