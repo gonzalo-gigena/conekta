@@ -9,7 +9,7 @@ use rust_decimal::Decimal;
 use serde::Serialize;
 use sqlx::PgPool;
 
-use crate::entities::dispersiones::{self, EnVuelo};
+use crate::repositories::{DispersionRepository, dispersiones::EnVuelo};
 
 /// What the payouts API says about one idempotency key.
 #[derive(Debug, Clone, PartialEq)]
@@ -125,13 +125,13 @@ pub async fn correr<A: Apis>(
     hasta: NaiveDate,
     crear: bool,
 ) -> sqlx::Result<usize> {
-    for d in dispersiones::en_vuelo(db).await? {
+    for d in DispersionRepository::en_vuelo(db).await? {
         procesar(db, apis, &d).await?;
     }
     let mut creadas = 0;
     if crear {
-        for (company_id, fecha) in dispersiones::pendientes(db, hasta).await? {
-            if let Some(d) = dispersiones::reservar(db, &company_id, fecha).await? {
+        for (company_id, fecha) in DispersionRepository::pendientes(db, hasta).await? {
+            if let Some(d) = DispersionRepository::reservar(db, &company_id, fecha).await? {
                 creadas += 1;
                 procesar(db, apis, &d).await?;
             }
@@ -143,15 +143,15 @@ pub async fn correr<A: Apis>(
 /// One round for an in-flight dispersion: pay it, or record why not.
 async fn procesar<A: Apis>(db: &PgPool, apis: &A, d: &EnVuelo) -> sqlx::Result<()> {
     match intentar(apis, d).await {
-        Ok(Pago::Ok) => dispersiones::resolver(db, &d.dispersion_id, "pagada", None).await,
+        Ok(Pago::Ok) => DispersionRepository::resolver(db, &d.dispersion_id, "pagada", None).await,
         Ok(Pago::Error(motivo)) => {
-            dispersiones::resolver(db, &d.dispersion_id, "fallida", Some(&motivo)).await
+            DispersionRepository::resolver(db, &d.dispersion_id, "fallida", Some(&motivo)).await
         }
         Ok(otro) => {
             let motivo = format!("payout {otro:?}");
-            dispersiones::reintentar_despues(db, &d.dispersion_id, &motivo).await
+            DispersionRepository::reintentar_despues(db, &d.dispersion_id, &motivo).await
         }
-        Err(e) => dispersiones::reintentar_despues(db, &d.dispersion_id, &e).await,
+        Err(e) => DispersionRepository::reintentar_despues(db, &d.dispersion_id, &e).await,
     }
 }
 
@@ -180,7 +180,7 @@ async fn a_tiempo<T>(f: impl Future<Output = Result<T, String>>) -> Result<T, St
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::entities::daily_totals;
+    use crate::repositories::{DailyTotalsRepository, dispersiones};
 
     const C: &str = "cmp_1";
 
@@ -190,12 +190,12 @@ mod tests {
 
     async fn cargo(db: &PgPool, monto: i64) {
         let mut conn = db.acquire().await.unwrap();
-        daily_totals::add(&mut conn, C, dia(), Decimal::from(monto)).await.unwrap();
+        DailyTotalsRepository::add(&mut conn, C, dia(), Decimal::from(monto)).await.unwrap();
     }
 
     async fn saldo(db: &PgPool) -> Decimal {
         let mut conn = db.acquire().await.unwrap();
-        daily_totals::balance(&mut conn, C).await.unwrap()
+        DailyTotalsRepository::balance(&mut conn, C).await.unwrap()
     }
 
     /// (dispersion_id, estado, monto, reintento_de), oldest first.
@@ -280,7 +280,7 @@ mod tests {
         correr(&db, &apis, dia(), true).await.unwrap();
         cargo(&db, 30).await;
 
-        let listado = dispersiones::by_company_and_date(&db, C, dia()).await.unwrap();
+        let listado = DispersionRepository::by_company_and_date(&db, C, dia()).await.unwrap();
         let proyectada = listado.last().unwrap();
         assert_eq!((proyectada.dispersion_id.as_str(), proyectada.estado.as_str()), ("dsp_cmp_1_20261205_2", "proyectada"));
         assert_eq!((proyectada.monto, proyectada.transacciones), (Decimal::from(30), 1));

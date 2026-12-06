@@ -42,27 +42,31 @@ pub struct Transaction {
     pub fecha_disponibilidad: NaiveDate,
 }
 
-/// True if a transaction with this id is already stored.
-pub async fn exists(conn: &mut PgConnection, transaction_id: &str) -> sqlx::Result<bool> {
-    sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM transactions WHERE transaction_id = $1)")
-        .bind(transaction_id)
-        .fetch_one(conn)
-        .await
-}
+pub struct TransactionRepository;
 
-pub async fn insert(conn: &mut PgConnection, t: &Transaction) -> sqlx::Result<()> {
-    sqlx::query(
-        "INSERT INTO transactions
-             (transaction_id, company_id, tipo, monto, fecha_creacion, fecha_disponibilidad)
-         VALUES ($1, $2, $3, $4, $5, $6)",
-    )
-    .bind(&t.transaction_id)
-    .bind(&t.company_id)
-    .bind(t.tipo.as_str())
-    .bind(t.monto)
-    .bind(t.fecha_creacion)
-    .bind(t.fecha_disponibilidad)
-    .execute(conn)
-    .await?;
-    Ok(())
+impl TransactionRepository {
+    /// True if a transaction with this id is already stored.
+    pub async fn exists(conn: &mut PgConnection, transaction_id: &str) -> sqlx::Result<bool> {
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM transactions WHERE transaction_id = $1)")
+            .bind(transaction_id)
+            .fetch_one(conn)
+            .await
+    }
+
+    pub async fn insert(conn: &mut PgConnection, t: &Transaction) -> sqlx::Result<()> {
+        sqlx::query(
+            "INSERT INTO transactions
+                 (transaction_id, company_id, tipo, monto, fecha_creacion, fecha_disponibilidad)
+             VALUES ($1, $2, $3, $4, $5, $6)",
+        )
+        .bind(&t.transaction_id)
+        .bind(&t.company_id)
+        .bind(t.tipo.as_str())
+        .bind(t.monto)
+        .bind(t.fecha_creacion)
+        .bind(t.fecha_disponibilidad)
+        .execute(conn)
+        .await?;
+        Ok(())
+    }
 }

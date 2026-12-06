@@ -1,6 +1,6 @@
 mod dispersar;
-mod endpoints;
-mod entities;
+mod services;
+mod repositories;
 
 use std::{sync::Arc, time::Duration};
 
@@ -15,7 +15,7 @@ use serde_json::json;
 
 use sqlx::{PgPool, postgres::PgPoolOptions};
 
-use endpoints::{balance, dispersions, health, transactions};
+use services::{BalanceService, DispersionService, HealthService, TransactionService};
 
 use tokio::net::TcpListener;
 
@@ -59,17 +59,17 @@ struct AppState {
 fn create_app(state: AppState) -> Router {
     //Router::new().route("/health", get(health_check))
     Router::new()
-        .route("/health", get(health::health_check))
-        .route("/transactions", post(transactions::create_transaction))
+        .route("/health", get(HealthService::health_check))
+        .route("/transactions", post(TransactionService::create_transaction))
         .route(
             "/companies/{company_id}/balance",
-            get(balance::company_balance),
+            get(BalanceService::company_balance),
         )
         .route(
             "/companies/{company_id}/dispersions",
-            get(dispersions::company_dispersions_by_date),
+            get(DispersionService::company_dispersions_by_date),
         )
-        .route("/dispersions/run", post(dispersions::run))
+        .route("/dispersions/run", post(DispersionService::run))
         .with_state(state)
 }
 

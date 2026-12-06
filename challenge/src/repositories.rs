@@ -3,6 +3,11 @@ pub mod daily_totals;
 pub mod dispersiones;
 pub mod transactions;
 
+pub use balance::BalanceRepository;
+pub use daily_totals::DailyTotalsRepository;
+pub use dispersiones::DispersionRepository;
+pub use transactions::TransactionRepository;
+
 use sqlx::PgConnection;
 
 /// Makes everything that changes a company's money (transactions, dispersion
