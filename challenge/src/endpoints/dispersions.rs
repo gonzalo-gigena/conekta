@@ -2,39 +2,55 @@
 
 use axum::{
     Json,
-    extract::{Path, Query},
+    extract::{Path, Query, State},
 };
+use chrono::{DateTime, FixedOffset, NaiveDate, SecondsFormat, Utc};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::ApiError;
+use crate::{ApiError, AppState, entities::dispersiones};
 
 #[derive(Deserialize)]
 pub struct SearchParams {
     fecha: String,
 }
+
+/// Read-only, no company lock. 200 with an empty list if the company has
+/// nothing for that date (a list endpoint, unlike balance's 404).
 pub async fn company_dispersions_by_date(
+    State(state): State<AppState>,
     Path(company_id): Path<String>,
     Query(params): Query<SearchParams>,
 ) -> Result<Json<Value>, ApiError> {
-    if params.fecha != "2026-12-02" || company_id != "cmp_123" {
-        return Err(ApiError::NotFound);
-    }
+    let fecha = NaiveDate::parse_from_str(&params.fecha, "%Y-%m-%d")
+        .map_err(|_| ApiError::InvalidInput("fecha must be YYYY-MM-DD".to_string()))?;
+
+    // Mexico City is UTC-6 all year since 2022, same as balance.
+    let mx = FixedOffset::west_opt(6 * 3600).unwrap();
+    let fmt = |t: DateTime<Utc>| t.with_timezone(&mx).to_rfc3339_opts(SecondsFormat::Secs, false);
+
+    let dispersiones: Vec<Value> = dispersiones::by_company_and_date(&state.db, &company_id, fecha)
+        .await?
+        .into_iter()
+        .map(|d| {
+            json!({
+                "dispersion_id": d.dispersion_id,
+                "monto": d.monto,
+                "estado": d.estado,
+                "transacciones": d.transacciones,
+                "creada_en": fmt(d.creada_en),
+                "enviada_en": d.enviada_en.map(fmt),
+                "resuelta_en": d.resuelta_en.map(fmt),
+                "intentos": d.intentos,
+                "ultimo_error": d.ultimo_error,
+            })
+        })
+        .collect();
+
     Ok(Json(json!({
-    "company_id": "cmp_123",
-    "fecha": "2026-12-02",
-        "dispersiones": [
-            {
-                "dispersion_id": "dsp_555",
-                "monto": 8000.00,
-                "estado": "proyectada",
-                "transacciones": 1532,
-                "creada_en": "2026-12-01T00:00:00-06:00",
-                "enviada_en": null,
-                "resuelta_en": null,
-                "intentos": 0,
-                "ultimo_error": null
-            }
-        ]
+        "company_id": company_id,
+        "fecha": params.fecha,
+        "dispersiones": dispersiones,
     })))
 }
+
