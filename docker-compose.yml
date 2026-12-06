@@ -17,10 +17,20 @@ services:
     environment:
       SERVER_ADDRESS: 0.0.0.0:3000
       DATABASE_URL: postgres://app:app@db:5432/app
+      APIS_URL: http://mock-apis:4000
     ports: ["3000:3000"]
     depends_on:
       db:
         condition: service_healthy
+      mock-apis:
+        condition: service_started
+
+  mock-apis:
+    build: ./mock-apis
+    environment:
+      MOCK_APIS_ADDRESS: 0.0.0.0:4000
+      TIMEOUT_SECS: 10
+    ports: ["4000:4000"]
 
 volumes:
   pgdata:

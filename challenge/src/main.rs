@@ -1,6 +1,7 @@
-mod dispersar;
-mod services;
+mod apis;
+mod dispersion_job;
 mod repositories;
+mod services;
 
 use std::{sync::Arc, time::Duration};
 
@@ -53,14 +54,17 @@ impl From<sqlx::Error> for ApiError {
 #[derive(Clone)]
 struct AppState {
     db: PgPool, // a pool, cheap to clone
-    apis: Arc<dispersar::Fake>,
+    apis: Arc<apis::Http>,
 }
 
 fn create_app(state: AppState) -> Router {
     //Router::new().route("/health", get(health_check))
     Router::new()
         .route("/health", get(HealthService::health_check))
-        .route("/transactions", post(TransactionService::create_transaction))
+        .route(
+            "/transactions",
+            post(TransactionService::create_transaction),
+        )
         .route(
             "/companies/{company_id}/balance",
             get(BalanceService::company_balance),
@@ -81,6 +85,7 @@ async fn main() {
     // set env variables
     let server_address = std::env::var("SERVER_ADDRESS").unwrap_or("0.0.0.0:3000".to_string());
     let database_url = std::env::var("DATABASE_URL").expect("DATABASE_URL not fount the env file");
+    let apis_url = std::env::var("APIS_URL").unwrap_or("http://localhost:4000".to_string());
 
     //connect to database
     let db = PgPoolOptions::new()
@@ -98,8 +103,11 @@ async fn main() {
 
     // build our application with a single route
     // sends dispersions at 01:00 and reconciles payouts every minute
-    let apis = Arc::new(dispersar::Fake::default());
-    tokio::spawn(dispersar::programar(db.clone(), apis.clone()));
+    let apis = Arc::new(apis::Http {
+        client: reqwest::Client::new(),
+        base: apis_url,
+    });
+    tokio::spawn(dispersion_job::programar(db.clone(), apis.clone()));
 
     let app = create_app(AppState { db, apis });
 

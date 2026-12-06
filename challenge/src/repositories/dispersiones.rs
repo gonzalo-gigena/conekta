@@ -82,7 +82,10 @@ impl DispersionRepository {
     /// (company, day) pairs up to `hasta` with money no non-failed dispersion covers.
     // ponytail: reads every daily_totals row up to `hasta`; fine at ~1000 companies,
     // add a "fully sent" flag if the nightly run gets slow.
-    pub async fn pendientes(db: &PgPool, hasta: NaiveDate) -> sqlx::Result<Vec<(String, NaiveDate)>> {
+    pub async fn pendientes(
+        db: &PgPool,
+        hasta: NaiveDate,
+    ) -> sqlx::Result<Vec<(String, NaiveDate)>> {
         sqlx::query_as(
             "SELECT t.company_id, t.fecha_disponibilidad
              FROM daily_totals t,
@@ -195,7 +198,11 @@ impl DispersionRepository {
 
     /// No answer yet (timeout, API down, payout in process): stays 'enviada', the
     /// reconciler asks again.
-    pub async fn reintentar_despues(db: &PgPool, dispersion_id: &str, error: &str) -> sqlx::Result<()> {
+    pub async fn reintentar_despues(
+        db: &PgPool,
+        dispersion_id: &str,
+        error: &str,
+    ) -> sqlx::Result<()> {
         sqlx::query(
             "UPDATE dispersions
              SET intentos = intentos + 1, ultimo_error = $2

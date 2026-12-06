@@ -12,7 +12,8 @@ impl HealthService {
         //check the db is healthy
         sqlx::query("SELECT 1")
             .execute(&state.db)
-            .await.map_err(|_| ApiError::InternalError)?;
+            .await
+            .map_err(|_| ApiError::InternalError)?;
         Ok(Json(json!({
             "status": "ok"
         })))

@@ -8,7 +8,7 @@ use chrono::{DateTime, FixedOffset, NaiveDate, SecondsFormat, Utc};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::{ApiError, AppState, dispersar, repositories::DispersionRepository};
+use crate::{ApiError, AppState, dispersion_job, repositories::DispersionRepository};
 
 #[derive(Deserialize)]
 pub struct SearchParams {
@@ -30,26 +30,30 @@ impl DispersionService {
 
         // Mexico City is UTC-6 all year since 2022, same as balance.
         let mx = FixedOffset::west_opt(6 * 3600).unwrap();
-        let fmt = |t: DateTime<Utc>| t.with_timezone(&mx).to_rfc3339_opts(SecondsFormat::Secs, false);
+        let fmt = |t: DateTime<Utc>| {
+            t.with_timezone(&mx)
+                .to_rfc3339_opts(SecondsFormat::Secs, false)
+        };
 
-        let dispersiones: Vec<Value> = DispersionRepository::by_company_and_date(&state.db, &company_id, fecha)
-            .await?
-            .into_iter()
-            .map(|d| {
-                json!({
-                    "dispersion_id": d.dispersion_id,
-                    "monto": d.monto,
-                    "estado": d.estado,
-                    "transacciones": d.transacciones,
-                    "creada_en": fmt(d.creada_en),
-                    "enviada_en": d.enviada_en.map(fmt),
-                    "resuelta_en": d.resuelta_en.map(fmt),
-                    "intentos": d.intentos,
-                    "ultimo_error": d.ultimo_error,
-                    "reintento_de": d.reintento_de,
+        let dispersiones: Vec<Value> =
+            DispersionRepository::by_company_and_date(&state.db, &company_id, fecha)
+                .await?
+                .into_iter()
+                .map(|d| {
+                    json!({
+                        "dispersion_id": d.dispersion_id,
+                        "monto": d.monto,
+                        "estado": d.estado,
+                        "transacciones": d.transacciones,
+                        "creada_en": fmt(d.creada_en),
+                        "enviada_en": d.enviada_en.map(fmt),
+                        "resuelta_en": d.resuelta_en.map(fmt),
+                        "intentos": d.intentos,
+                        "ultimo_error": d.ultimo_error,
+                        "reintento_de": d.reintento_de,
+                    })
                 })
-            })
-            .collect();
+                .collect();
 
         Ok(Json(json!({
             "company_id": company_id,
@@ -61,8 +65,8 @@ impl DispersionService {
     /// Runs the 01:00 job now, for every day up to today: reconciles in-flight payouts
     /// and sends what's pending. For demos and ops; the scheduler does this on its own.
     pub async fn run(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
-        let hoy = dispersar::ahora_mx().date_naive();
-        let creadas = dispersar::correr(&state.db, &*state.apis, hoy, true).await?;
+        let hoy = dispersion_job::ahora_mx().date_naive();
+        let creadas = dispersion_job::correr(&state.db, &*state.apis, hoy, true).await?;
         Ok(Json(json!({ "creadas": creadas })))
     }
 }

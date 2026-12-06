@@ -18,7 +18,11 @@ pub struct BalanceRepository;
 impl BalanceRepository {
     /// One statement sees one consistent snapshot, so the totals and the last
     /// transaction always match each other. None if the company has no transactions.
-    pub async fn get(db: &PgPool, company_id: &str, hoy: NaiveDate) -> sqlx::Result<Option<Balance>> {
+    pub async fn get(
+        db: &PgPool,
+        company_id: &str,
+        hoy: NaiveDate,
+    ) -> sqlx::Result<Option<Balance>> {
         // The subquery returns no row for a company without transactions, so the JOIN
         // does too.
         sqlx::query_as(

@@ -38,7 +38,8 @@ impl TransactionService {
         }
 
         // A refund only goes through if the balance covers it.
-        if t.tipo == Tipo::Devolucion && DailyTotalsRepository::balance(&mut txn, &t.company_id).await? < t.monto
+        if t.tipo == Tipo::Devolucion
+            && DailyTotalsRepository::balance(&mut txn, &t.company_id).await? < t.monto
         {
             let rejected = json!({
                 "transaction_id": t.transaction_id,
