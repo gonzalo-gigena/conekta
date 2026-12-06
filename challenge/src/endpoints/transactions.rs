@@ -3,12 +3,11 @@
 use axum::{Json, extract::State, http::StatusCode};
 use rust_decimal::Decimal;
 use serde_json::{Value, json};
-use sqlx::PgConnection;
 
 use crate::{
     ApiError, AppState,
     entities::{
-        daily_totals,
+        daily_totals, lock_company,
         transactions::{self, Tipo, Transaction},
     },
 };
@@ -57,15 +56,4 @@ pub async fn create_transaction(
     txn.commit().await?;
 
     Ok((StatusCode::CREATED, applied))
-}
-
-/// Makes requests for the same company wait for each other until their database
-/// transaction ends: keeps them in order and stops two refunds spending the same
-/// balance. Other companies aren't blocked.
-async fn lock_company(conn: &mut PgConnection, company_id: &str) -> sqlx::Result<()> {
-    sqlx::query("SELECT pg_advisory_xact_lock(hashtext($1))")
-        .bind(company_id)
-        .execute(conn)
-        .await?;
-    Ok(())
 }
