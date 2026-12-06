@@ -5,15 +5,17 @@ use chrono::NaiveDate;
 use rust_decimal::Decimal;
 use sqlx::PgConnection;
 
-/// The company's balance: the sum of all its daily totals. 0 if it has none yet.
+/// The company's balance: the sum of all its daily totals minus what was dispersed
+/// (sent or paid; a failed dispersion gives its money back). 0 if it has nothing yet.
 pub async fn balance(conn: &mut PgConnection, company_id: &str) -> sqlx::Result<Decimal> {
-    // SUM over no rows is NULL, hence Option
-    let sum: Option<Decimal> =
-        sqlx::query_scalar("SELECT SUM(monto) FROM daily_totals WHERE company_id = $1")
-            .bind(company_id)
-            .fetch_one(conn)
-            .await?;
-    Ok(sum.unwrap_or_default())
+    sqlx::query_scalar(
+        "SELECT COALESCE((SELECT SUM(monto) FROM daily_totals WHERE company_id = $1), 0)
+              - COALESCE((SELECT SUM(monto) FROM dispersions
+                          WHERE company_id = $1 AND estado <> 'fallida'), 0)",
+    )
+    .bind(company_id)
+    .fetch_one(conn)
+    .await
 }
 
 /// Adds a signed amount to the company's total for that date, creating the row

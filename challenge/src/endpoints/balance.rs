@@ -25,7 +25,7 @@ pub async fn company_balance(
     Ok(Json(json!({
         "company_id": company_id,
         "saldo_total": b.saldo_total,
-        "saldo_disponible": b.saldo_disponible, // dispersions not subtracted yet
+        "saldo_disponible": b.saldo_disponible,
         "saldo_pendiente": b.saldo_pendiente,
         "actualizado_al": b.actualizado_al.with_timezone(&mx).to_rfc3339_opts(SecondsFormat::Millis, false),
         "ultima_transaccion_id": b.ultima_transaccion_id,

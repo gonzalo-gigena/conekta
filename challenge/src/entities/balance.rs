@@ -20,8 +20,9 @@ pub async fn get(db: &PgPool, company_id: &str, hoy: NaiveDate) -> sqlx::Result<
     // does too.
     sqlx::query_as(
         "SELECT
-             COALESCE(SUM(d.monto), 0)                                          AS saldo_total,
-             COALESCE(SUM(d.monto) FILTER (WHERE d.fecha_disponibilidad <= $2), 0) AS saldo_disponible,
+             COALESCE(SUM(d.monto), 0) - x.dispersado                           AS saldo_total,
+             COALESCE(SUM(d.monto) FILTER (WHERE d.fecha_disponibilidad <= $2), 0)
+                 - x.dispersado                                                 AS saldo_disponible,
              COALESCE(SUM(d.monto) FILTER (WHERE d.fecha_disponibilidad >  $2), 0) AS saldo_pendiente,
              u.transaction_id AS ultima_transaccion_id,
              u.aplicada_en    AS actualizado_al
@@ -31,7 +32,11 @@ pub async fn get(db: &PgPool, company_id: &str, hoy: NaiveDate) -> sqlx::Result<
                ORDER BY aplicada_en DESC
                LIMIT 1) u
          JOIN daily_totals d ON d.company_id = $1
-         GROUP BY u.transaction_id, u.aplicada_en",
+         -- sent or paid money left the balance; a failed dispersion gave it back
+         CROSS JOIN (SELECT COALESCE(SUM(monto), 0) AS dispersado
+                     FROM dispersions
+                     WHERE company_id = $1 AND estado <> 'fallida') x
+         GROUP BY u.transaction_id, u.aplicada_en, x.dispersado",
     )
     .bind(company_id)
     .bind(hoy)
