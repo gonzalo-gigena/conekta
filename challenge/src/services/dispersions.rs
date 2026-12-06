@@ -2,13 +2,22 @@
 
 use axum::{
     Json,
+    body::Body,
     extract::{Path, Query, State},
+    http::{
+        StatusCode,
+        header::{CONTENT_DISPOSITION, CONTENT_TYPE, RETRY_AFTER},
+    },
+    response::{IntoResponse, Response},
 };
 use chrono::{DateTime, FixedOffset, NaiveDate, SecondsFormat, Utc};
 use serde::Deserialize;
 use serde_json::{Value, json};
+use tokio_util::io::ReaderStream;
 
-use crate::{ApiError, AppState, dispersion_job, repositories::DispersionRepository};
+use crate::{
+    ApiError, AppState, dispersion_job, repositories::DispersionRepository, reportes::Estado,
+};
 
 #[derive(Deserialize)]
 pub struct SearchParams {
@@ -60,6 +69,46 @@ impl DispersionService {
             "fecha": params.fecha,
             "dispersiones": dispersiones,
         })))
+    }
+
+    /// GET /dispersions/{dispersion_id}/reporte: the dispersion's transactions as a
+    /// gzip-compressed CSV. Built in the background on the first request; poll until 200.
+    ///
+    /// 200 the file · 202 being built, ask again (Retry-After) · 404 no such sent
+    /// dispersion · 500 the build failed (logged), the next request starts it again
+    pub async fn reporte(
+        State(state): State<AppState>,
+        Path(id): Path<String>,
+    ) -> Result<Response, ApiError> {
+        match state.reportes.pedir(&state.db, &id).await? {
+            None => Err(ApiError::NotFound),
+            Some(Estado::Fallo) => Err(ApiError::InternalError),
+            Some(Estado::EnCurso) => Ok((
+                StatusCode::ACCEPTED,
+                [(RETRY_AFTER, "5")],
+                Json(json!({ "dispersion_id": id, "estado": "en_curso" })),
+            )
+                .into_response()),
+            Some(Estado::Listo(ruta)) => {
+                let file = tokio::fs::File::open(ruta).await.map_err(|e| {
+                    eprintln!("report {id}: {e}");
+                    ApiError::InternalError
+                })?;
+                // the id is producer data: keep the download name to safe characters
+                let nombre: String = id
+                    .chars()
+                    .map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '_' })
+                    .collect();
+                Ok((
+                    [
+                        (CONTENT_TYPE, "application/gzip".to_string()),
+                        (CONTENT_DISPOSITION, format!("attachment; filename=\"{nombre}.csv.gz\"")),
+                    ],
+                    Body::from_stream(ReaderStream::new(file)),
+                )
+                    .into_response())
+            }
+        }
     }
 
     /// Runs the 01:00 job now, for every day up to today: reconciles in-flight payouts

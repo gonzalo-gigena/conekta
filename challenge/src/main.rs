@@ -1,5 +1,6 @@
 mod apis;
 mod dispersion_job;
+mod reportes;
 mod repositories;
 mod services;
 
@@ -55,6 +56,7 @@ impl From<sqlx::Error> for ApiError {
 struct AppState {
     db: PgPool, // a pool, cheap to clone
     apis: Arc<apis::Http>,
+    reportes: Arc<reportes::Reportes>,
 }
 
 fn create_app(state: AppState) -> Router {
@@ -74,6 +76,10 @@ fn create_app(state: AppState) -> Router {
             get(DispersionService::company_dispersions_by_date),
         )
         .route("/dispersions/run", post(DispersionService::run))
+        .route(
+            "/dispersions/{dispersion_id}/reporte",
+            get(DispersionService::reporte),
+        )
         .with_state(state)
 }
 
@@ -86,6 +92,7 @@ async fn main() {
     let server_address = std::env::var("SERVER_ADDRESS").unwrap_or("0.0.0.0:3000".to_string());
     let database_url = std::env::var("DATABASE_URL").expect("DATABASE_URL not fount the env file");
     let apis_url = std::env::var("APIS_URL").unwrap_or("http://localhost:4000".to_string());
+    let reportes_dir = std::env::var("REPORTES_DIR").unwrap_or("reportes".to_string());
 
     //connect to database
     let db = PgPoolOptions::new()
@@ -109,7 +116,12 @@ async fn main() {
     });
     tokio::spawn(dispersion_job::programar(db.clone(), apis.clone()));
 
-    let app = create_app(AppState { db, apis });
+    // CSV reports of dispersions, built in the background, 2 at a time
+    let reportes = Arc::new(
+        reportes::Reportes::new(reportes_dir.into(), 2).expect("can't create the reports folder"),
+    );
+
+    let app = create_app(AppState { db, apis, reportes });
 
     // run our app with hyper, listening globally on port 3000
     let listener = TcpListener::bind(server_address)

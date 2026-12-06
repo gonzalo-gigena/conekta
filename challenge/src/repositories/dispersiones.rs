@@ -35,6 +35,63 @@ pub struct EnVuelo {
     pub intentos: i32,
 }
 
+/// What a dispersion's CSV report needs. Its transactions are the company's for that
+/// day applied in any of `tramos` (each `(desde, hasta]`, ascending). See [`tramos`].
+pub struct Alcance {
+    pub company_id: String,
+    pub fecha_disponibilidad: NaiveDate,
+    pub monto: Decimal,
+    pub transacciones: i64,
+    pub tramos: Vec<(DateTime<Utc>, DateTime<Utc>)>,
+}
+
+/// One dispersion of a (company, day), as `tramos` needs it.
+#[derive(sqlx::FromRow)]
+pub struct Intento {
+    pub dispersion_id: String,
+    pub company_id: String,
+    pub fecha_disponibilidad: NaiveDate,
+    pub monto: Decimal,
+    pub transacciones: i64,
+    pub estado: String,
+    pub creada_en: DateTime<Utc>,
+    pub resuelta_en: Option<DateTime<Utc>>,
+}
+
+/// The time ranges of `aplicada_en` whose transactions dispersion `k` paid. `intentos`
+/// are every dispersion of its (company, day), ordered by creada_en.
+///
+/// Replays `reservar`: the creada_en of each dispersion cuts the day into segments, the
+/// i-th being (creada_en of i-1, creada_en of i]. When dispersion i was created it took
+/// every segment up to its own whose last taker was already failed then (its money was
+/// back in the balance), plus its own. So a retry also lists the transactions of the
+/// failed attempt(s) it replaces, even if other dispersions were created in between.
+/// "Failed then" = `resuelta_en` before i's creada_en: both are set under the company
+/// lock (see `resolver`), so that's exactly what `reservar` saw.
+pub fn tramos(intentos: &[Intento], k: usize) -> Vec<(DateTime<Utc>, DateTime<Utc>)> {
+    let fallida_antes = |j: usize, t: DateTime<Utc>| {
+        intentos[j].estado == "fallida" && intentos[j].resuelta_en.is_some_and(|r| r < t)
+    };
+    let mut dueno: Vec<usize> = Vec::new(); // segment -> its last taker
+    for i in 0..=k {
+        for j in 0..i {
+            if fallida_antes(dueno[j], intentos[i].creada_en) {
+                dueno[j] = i;
+            }
+        }
+        dueno.push(i);
+    }
+    let desde = |j: usize| match j {
+        0 => DateTime::UNIX_EPOCH,
+        _ => intentos[j - 1].creada_en,
+    };
+    // ponytail: one range per segment, adjacent ones not merged; a day has a handful.
+    (0..=k)
+        .filter(|&j| dueno[j] == k)
+        .map(|j| (desde(j), intentos[j].creada_en))
+        .collect()
+}
+
 pub struct DispersionRepository;
 
 impl DispersionRepository {
@@ -79,6 +136,34 @@ impl DispersionRepository {
         .await
     }
 
+    /// None if no such dispersion was sent (a projected one has no report: its
+    /// transactions are still arriving).
+    pub async fn alcance(db: &PgPool, dispersion_id: &str) -> sqlx::Result<Option<Alcance>> {
+        let intentos: Vec<Intento> = sqlx::query_as(
+            "SELECT o.dispersion_id, o.company_id, o.fecha_disponibilidad, o.monto,
+                    o.transacciones, o.estado, o.creada_en, o.resuelta_en
+             FROM dispersions d
+             JOIN dispersions o USING (company_id, fecha_disponibilidad)
+             WHERE d.dispersion_id = $1
+             ORDER BY o.creada_en",
+        )
+        .bind(dispersion_id)
+        .fetch_all(db)
+        .await?;
+        let Some(k) = intentos.iter().position(|i| i.dispersion_id == dispersion_id) else {
+            return Ok(None);
+        };
+        let tramos = tramos(&intentos, k);
+        let d = intentos.into_iter().nth(k).unwrap();
+        Ok(Some(Alcance {
+            company_id: d.company_id,
+            fecha_disponibilidad: d.fecha_disponibilidad,
+            monto: d.monto,
+            transacciones: d.transacciones,
+            tramos,
+        }))
+    }
+
     /// (company, day) pairs up to `hasta` with money no non-failed dispersion covers.
     // ponytail: reads every daily_totals row up to `hasta`; fine at ~1000 companies,
     // add a "fully sent" flag if the nightly run gets slow.
@@ -110,9 +195,8 @@ impl DispersionRepository {
     /// there's nothing positive left (or it failed too many times).
     ///
     /// Under the company lock, so it can't race a refund or another sender, and
-    /// `creada_en` (clock_timestamp) is the cut-off for the CSV report: this
-    /// dispersion's transactions are the ones applied after the previous non-failed
-    /// dispersion's creada_en and before its own.
+    /// `creada_en` (clock_timestamp) is the cut-off for the CSV report: see `tramos`
+    /// for which transactions this dispersion pays.
     pub async fn reservar(
         db: &PgPool,
         company_id: &str,
@@ -175,12 +259,19 @@ impl DispersionRepository {
 
     /// Final state of one attempt: 'pagada', or 'fallida' (its money is back in the
     /// balance and the next run retries it as a new row).
+    ///
+    /// Under the company lock, like `reservar`: a dispersion created after this commits
+    /// sees it failed and has a later creada_en than its resuelta_en, one created before
+    /// doesn't. The CSV report (`tramos`) relies on that.
     pub async fn resolver(
         db: &PgPool,
+        company_id: &str,
         dispersion_id: &str,
         estado: &str,
         error: Option<&str>,
     ) -> sqlx::Result<()> {
+        let mut txn = db.begin().await?;
+        lock_company(&mut txn, company_id).await?;
         // `estado = 'enviada'`: never overwrite a resolution another sender already made.
         sqlx::query(
             "UPDATE dispersions
@@ -191,9 +282,9 @@ impl DispersionRepository {
         .bind(dispersion_id)
         .bind(estado)
         .bind(error)
-        .execute(db)
+        .execute(&mut *txn)
         .await?;
-        Ok(())
+        txn.commit().await
     }
 
     /// No answer yet (timeout, API down, payout in process): stays 'enviada', the
@@ -213,5 +304,75 @@ impl DispersionRepository {
         .execute(db)
         .await?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use chrono::{DateTime, NaiveDate, Utc};
+    use rust_decimal::Decimal;
+
+    use super::{Intento, tramos};
+
+    fn t(s: i64) -> DateTime<Utc> {
+        DateTime::from_timestamp(s, 0).unwrap()
+    }
+
+    /// (creada_en, estado, resuelta_en) in seconds.
+    fn intentos(v: &[(i64, &str, Option<i64>)]) -> Vec<Intento> {
+        v.iter()
+            .enumerate()
+            .map(|(i, &(c, estado, r))| Intento {
+                dispersion_id: format!("d{i}"),
+                company_id: "co".into(),
+                fecha_disponibilidad: NaiveDate::MIN,
+                monto: Decimal::ZERO,
+                transacciones: 0,
+                estado: estado.into(),
+                creada_en: t(c),
+                resuelta_en: r.map(t),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn plain_dispersions_take_their_own_segment() {
+        let v = intentos(&[(10, "pagada", Some(11)), (20, "pagada", Some(21))]);
+        assert_eq!(tramos(&v, 0), [(DateTime::UNIX_EPOCH, t(10))]);
+        assert_eq!(tramos(&v, 1), [(t(10), t(20))]);
+    }
+
+    #[test]
+    fn retry_takes_the_failed_segment() {
+        let v = intentos(&[(10, "fallida", Some(11)), (20, "pagada", Some(21))]);
+        assert_eq!(tramos(&v, 0), [(DateTime::UNIX_EPOCH, t(10))]); // its own report still lists them
+        assert_eq!(tramos(&v, 1), [(DateTime::UNIX_EPOCH, t(10)), (t(10), t(20))]);
+    }
+
+    #[test]
+    fn failure_after_a_later_dispersion_goes_to_the_next_one() {
+        // d0 in flight when d1 is created (new money), d0 fails at 25, d2 retries it.
+        let v = intentos(&[
+            (10, "fallida", Some(25)),
+            (20, "pagada", Some(21)),
+            (30, "pagada", Some(31)),
+        ]);
+        assert_eq!(tramos(&v, 1), [(t(10), t(20))]);
+        assert_eq!(tramos(&v, 2), [(DateTime::UNIX_EPOCH, t(10)), (t(20), t(30))]);
+    }
+
+    #[test]
+    fn retry_of_a_retry_takes_everything_failed() {
+        // d0 fails, d1 retries it and fails too, d2 retries all of it.
+        let v = intentos(&[
+            (10, "fallida", Some(11)),
+            (20, "fallida", Some(21)),
+            (30, "pagada", Some(31)),
+        ]);
+        assert_eq!(tramos(&v, 1), [(DateTime::UNIX_EPOCH, t(10)), (t(10), t(20))]);
+        assert_eq!(
+            tramos(&v, 2),
+            [(DateTime::UNIX_EPOCH, t(10)), (t(10), t(20)), (t(20), t(30))]
+        );
     }
 }

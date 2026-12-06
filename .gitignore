@@ -26,3 +26,5 @@ rustc-ice-*.txt
 .env
 
 *.pdf
+# Dispersion CSV reports built when running locally
+reportes/

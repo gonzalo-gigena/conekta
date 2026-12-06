@@ -18,6 +18,8 @@ services:
       SERVER_ADDRESS: 0.0.0.0:3000
       DATABASE_URL: postgres://app:app@db:5432/app
       APIS_URL: http://mock-apis:4000
+      REPORTES_DIR: /var/lib/challenge/reportes
+    volumes: [reportes:/var/lib/challenge/reportes]
     ports: ["3000:3000"]
     depends_on:
       db:
@@ -34,3 +36,4 @@ services:
 
 volumes:
   pgdata:
+  reportes:
