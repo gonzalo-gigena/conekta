@@ -6,19 +6,18 @@ use serde_json::{Value, json};
 
 use crate::{
     ApiError, AppState,
-    repositories::{
-        DailyTotalsRepository, TransactionRepository, lock_company,
-        transactions::{Tipo, Transaction},
-    },
+    escritor::{Error, Resultado},
+    repositories::transactions::Transaction,
 };
 
 pub struct TransactionService;
 
 impl TransactionService {
-    /// Records a transaction and adds it to the company's daily total.
-    /// Both are saved together or not at all (one database transaction).
+    /// Validates the transaction and hands it to its company's writer, which applies it
+    /// in a batch (see escritor.rs). Answers once that batch is committed.
     ///
-    /// 201 applied · 200 already recorded (retry) · 422 refund rejected · 400 bad input
+    /// 201 applied · 200 already recorded (retry) · 422 refund rejected · 400 bad input ·
+    /// 503 company queue full, retry · 500 batch failed, retry
     pub async fn create_transaction(
         State(state): State<AppState>,
         Json(t): Json<Transaction>,
@@ -26,39 +25,28 @@ impl TransactionService {
         if t.monto <= Decimal::ZERO {
             return Err(ApiError::InvalidInput("monto must be positive".into()));
         }
-        let applied = Json(json!({ "transaction_id": t.transaction_id, "estado": "aplicada" }));
-
-        // Dropping `txn` without commit() rolls back, so every early return below saves nothing.
-        let mut txn = state.db.begin().await?;
-        lock_company(&mut txn, &t.company_id).await?;
-
-        // Producer retry: same answer as the first time, not counted twice.
-        if TransactionRepository::exists(&mut txn, &t.transaction_id).await? {
-            return Ok((StatusCode::OK, applied));
+        // NUMERIC(14,2) would round it silently; normalize() so 10.500 is still fine.
+        if t.monto.normalize().scale() > 2 {
+            return Err(ApiError::InvalidInput(
+                "monto must have at most 2 decimals".into(),
+            ));
         }
+        let id = t.transaction_id.clone();
+        let applied = || Json(json!({ "transaction_id": id, "estado": "aplicada" }));
 
-        // A refund only goes through if the balance covers it.
-        if t.tipo == Tipo::Devolucion
-            && DailyTotalsRepository::balance(&mut txn, &t.company_id).await? < t.monto
-        {
-            let rejected = json!({
-                "transaction_id": t.transaction_id,
-                "estado": "rechazada",
-                "motivo": "saldo insuficiente",
-            });
-            return Ok((StatusCode::UNPROCESSABLE_ENTITY, Json(rejected)));
+        match state.escritores.aplicar(t).await {
+            Ok(Resultado::Aplicada) => Ok((StatusCode::CREATED, applied())),
+            Ok(Resultado::Duplicada) => Ok((StatusCode::OK, applied())),
+            Ok(Resultado::Rechazada) => Ok((
+                StatusCode::UNPROCESSABLE_ENTITY,
+                Json(json!({
+                    "transaction_id": id,
+                    "estado": "rechazada",
+                    "motivo": "saldo insuficiente",
+                })),
+            )),
+            Err(Error::Saturado) => Err(ApiError::Saturado),
+            Err(Error::Fallo) => Err(ApiError::InternalError),
         }
-
-        DailyTotalsRepository::add(
-            &mut txn,
-            &t.company_id,
-            t.fecha_disponibilidad,
-            t.tipo.signed(t.monto),
-        )
-        .await?;
-        TransactionRepository::insert(&mut txn, &t).await?;
-        txn.commit().await?;
-
-        Ok((StatusCode::CREATED, applied))
     }
 }

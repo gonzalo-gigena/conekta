@@ -5,6 +5,7 @@
 use std::{future::Future, time::Duration};
 
 use chrono::{DateTime, FixedOffset, NaiveDate, Utc};
+use futures::{StreamExt, TryStreamExt, stream};
 use sqlx::PgPool;
 
 use crate::{
@@ -39,27 +40,36 @@ pub async fn programar<A: Apis>(db: PgPool, apis: std::sync::Arc<A>) {
 /// for every day up to `hasta` with money not sent yet. Returns how many it created.
 /// Safe to run from several places at once: creation is under the company lock and
 /// payouts are idempotent by dispersion_id.
-// ponytail: one payout at a time; send them concurrently if 01:00 takes too long.
+// ponytail: EN_PARALELO payouts in flight; worst case ≈ n / EN_PARALELO × 20 s.
+// Lower it if the provider rate-limits; add a per-run deadline if n grows a lot.
 pub async fn correr<A: Apis>(
     db: &PgPool,
     apis: &A,
     hasta: NaiveDate,
     crear: bool,
 ) -> sqlx::Result<usize> {
-    for d in DispersionRepository::en_vuelo(db).await? {
-        procesar(db, apis, &d).await?;
+    stream::iter(DispersionRepository::en_vuelo(db).await?)
+        .map(|d| async move { procesar(db, apis, &d).await })
+        .buffer_unordered(EN_PARALELO)
+        .try_collect::<()>()
+        .await?;
+    if !crear {
+        return Ok(0);
     }
-    let mut creadas = 0;
-    if crear {
-        for (company_id, fecha) in DispersionRepository::pendientes(db, hasta).await? {
-            if let Some(d) = DispersionRepository::reservar(db, &company_id, fecha).await? {
-                creadas += 1;
-                procesar(db, apis, &d).await?;
-            }
-        }
-    }
-    Ok(creadas)
+    stream::iter(DispersionRepository::pendientes(db, hasta).await?)
+        .map(|(company_id, fecha)| async move {
+            let Some(d) = DispersionRepository::reservar(db, &company_id, fecha).await? else {
+                return Ok(0);
+            };
+            procesar(db, apis, &d).await.map(|_| 1)
+        })
+        .buffer_unordered(EN_PARALELO)
+        .try_fold(0, |n, c| async move { Ok(n + c) })
+        .await
 }
+
+/// Payouts sent at once.
+const EN_PARALELO: usize = 32;
 
 /// One round for an in-flight dispersion: pay it, or record why not.
 async fn procesar<A: Apis>(db: &PgPool, apis: &A, d: &EnVuelo) -> sqlx::Result<()> {

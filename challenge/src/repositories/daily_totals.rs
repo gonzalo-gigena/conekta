@@ -1,6 +1,8 @@
 //! Running signed total of a company's transactions for one availability date.
 //! See DECISIONS.md and migrations/.
 
+use std::collections::BTreeMap;
+
 use chrono::NaiveDate;
 use rust_decimal::Decimal;
 use sqlx::PgConnection;
@@ -21,24 +23,28 @@ impl DailyTotalsRepository {
         .await
     }
 
-    /// Adds a signed amount to the company's total for that date, creating the row
-    /// the first time.
-    pub async fn add(
+    /// Adds `(signed amount, count)` to the company's total of each date, creating rows
+    /// the first time. One statement; each date at most once (ON CONFLICT can't touch a
+    /// row twice), which the BTreeMap guarantees.
+    pub async fn add_lote(
         conn: &mut PgConnection,
         company_id: &str,
-        fecha_disponibilidad: NaiveDate,
-        monto: Decimal,
+        totales: &BTreeMap<NaiveDate, (Decimal, i64)>,
     ) -> sqlx::Result<()> {
+        let fechas: Vec<NaiveDate> = totales.keys().copied().collect();
+        let montos: Vec<Decimal> = totales.values().map(|v| v.0).collect();
+        let cantidades: Vec<i64> = totales.values().map(|v| v.1).collect();
         sqlx::query(
             "INSERT INTO daily_totals (company_id, fecha_disponibilidad, monto, cantidad)
-             VALUES ($1, $2, $3, 1)
+             SELECT $1, f, m, c FROM UNNEST($2::date[], $3::numeric[], $4::bigint[]) AS u(f, m, c)
              ON CONFLICT (company_id, fecha_disponibilidad)
              DO UPDATE SET monto    = daily_totals.monto + EXCLUDED.monto,
-                           cantidad = daily_totals.cantidad + 1",
+                           cantidad = daily_totals.cantidad + EXCLUDED.cantidad",
         )
         .bind(company_id)
-        .bind(fecha_disponibilidad)
-        .bind(monto)
+        .bind(fechas)
+        .bind(montos)
+        .bind(cantidades)
         .execute(conn)
         .await?;
         Ok(())

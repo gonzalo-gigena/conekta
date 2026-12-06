@@ -1,5 +1,6 @@
 mod apis;
 mod dispersion_job;
+mod escritor;
 mod reportes;
 mod repositories;
 mod services;
@@ -24,6 +25,8 @@ use tokio::net::TcpListener;
 enum ApiError {
     NotFound,
     InvalidInput(String),
+    /// A company's transaction queue is full: retry later.
+    Saturado,
     InternalError,
 }
 
@@ -32,6 +35,10 @@ impl IntoResponse for ApiError {
         let (status, error_message) = match self {
             ApiError::NotFound => (StatusCode::NOT_FOUND, "Data not found".to_string()),
             ApiError::InvalidInput(msg) => (StatusCode::BAD_REQUEST, msg),
+            ApiError::Saturado => (
+                StatusCode::SERVICE_UNAVAILABLE,
+                "Too many pending transactions for this company, retry".to_string(),
+            ),
             ApiError::InternalError => (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "Internal server error".to_string(),
@@ -57,6 +64,7 @@ struct AppState {
     db: PgPool, // a pool, cheap to clone
     apis: Arc<apis::Http>,
     reportes: Arc<reportes::Reportes>,
+    escritores: Arc<escritor::Escritores>,
 }
 
 fn create_app(state: AppState) -> Router {
@@ -121,7 +129,15 @@ async fn main() {
         reportes::Reportes::new(reportes_dir.into(), 2).expect("can't create the reports folder"),
     );
 
-    let app = create_app(AppState { db, apis, reportes });
+    // one batching writer per company for POST /transactions
+    let escritores = Arc::new(escritor::Escritores::new(db.clone()));
+
+    let app = create_app(AppState {
+        db,
+        apis,
+        reportes,
+        escritores,
+    });
 
     // run our app with hyper, listening globally on port 3000
     let listener = TcpListener::bind(server_address)

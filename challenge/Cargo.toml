@@ -8,6 +8,7 @@ axum = "0.8.9"
 chrono = { version = "0.4.45", features = ["serde"] }
 dotenvy = "0.15.7"
 flate2 = "1.1.11"
+futures = "0.3.34"
 reqwest = { version = "0.13.5", features = ["json"] }
 rust_decimal = { version = "1.43.0", features = ["serde-float", "serde-arbitrary-precision"] } # exact JSON numbers in and out, no f64 rounding
 serde = { version = "1.0.229", features = ["derive"] }

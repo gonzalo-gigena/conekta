@@ -89,26 +89,40 @@ impl TransactionRepository {
         .await
     }
 
-    /// True if a transaction with this id is already stored.
-    pub async fn exists(conn: &mut PgConnection, transaction_id: &str) -> sqlx::Result<bool> {
-        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM transactions WHERE transaction_id = $1)")
-            .bind(transaction_id)
-            .fetch_one(conn)
+    /// Which of these ids are already stored.
+    pub async fn existentes(conn: &mut PgConnection, ids: &[&str]) -> sqlx::Result<Vec<String>> {
+        sqlx::query_scalar("SELECT transaction_id FROM transactions WHERE transaction_id = ANY($1)")
+            .bind(ids)
+            .fetch_all(conn)
             .await
     }
 
-    pub async fn insert(conn: &mut PgConnection, t: &Transaction) -> sqlx::Result<()> {
+    /// One multi-row insert, in the given order: `aplicada_en` (clock_timestamp, per row)
+    /// grows along it. Fails as a whole on a duplicate id (the batch rolls back).
+    pub async fn insert_lote(
+        conn: &mut PgConnection,
+        company_id: &str,
+        ts: &[&Transaction],
+    ) -> sqlx::Result<()> {
+        let ids: Vec<&str> = ts.iter().map(|t| t.transaction_id.as_str()).collect();
+        let tipos: Vec<&str> = ts.iter().map(|t| t.tipo.as_str()).collect();
+        let montos: Vec<Decimal> = ts.iter().map(|t| t.monto).collect();
+        let creadas: Vec<DateTime<Utc>> = ts.iter().map(|t| t.fecha_creacion.to_utc()).collect();
+        let fechas: Vec<NaiveDate> = ts.iter().map(|t| t.fecha_disponibilidad).collect();
         sqlx::query(
             "INSERT INTO transactions
                  (transaction_id, company_id, tipo, monto, fecha_creacion, fecha_disponibilidad)
-             VALUES ($1, $2, $3, $4, $5, $6)",
+             SELECT id, $1, tipo, monto, fc, fd
+             FROM UNNEST($2::varchar[], $3::varchar[], $4::numeric[], $5::timestamptz[], $6::date[])
+                  WITH ORDINALITY AS u(id, tipo, monto, fc, fd, n)
+             ORDER BY n",
         )
-        .bind(&t.transaction_id)
-        .bind(&t.company_id)
-        .bind(t.tipo.as_str())
-        .bind(t.monto)
-        .bind(t.fecha_creacion)
-        .bind(t.fecha_disponibilidad)
+        .bind(company_id)
+        .bind(ids)
+        .bind(tipos)
+        .bind(montos)
+        .bind(creadas)
+        .bind(fechas)
         .execute(conn)
         .await?;
         Ok(())
