@@ -112,7 +112,12 @@ impl Reportes {
 
     /// Writes to `<file>.tmp` and renames it into place only once complete and checked,
     /// so a half-written or wrong report is never served.
-    fn construir(&self, db: &PgPool, id: &str, a: &Alcance) -> Result<(), Box<dyn Error + Send + Sync>> {
+    fn construir(
+        &self,
+        db: &PgPool,
+        id: &str,
+        a: &Alcance,
+    ) -> Result<(), Box<dyn Error + Send + Sync>> {
         let ruta = self.ruta(id);
         if ruta.exists() {
             return Ok(()); // finished by a build that raced this one
@@ -132,7 +137,10 @@ fn escribir(db: &PgPool, a: &Alcance, tmp: &Path) -> Result<(), Box<dyn Error + 
     let rt = Handle::current();
     let mx = FixedOffset::west_opt(6 * 3600).unwrap(); // Mexico City, same as balance
     let mut gz = GzEncoder::new(BufWriter::new(File::create(tmp)?), Compression::default());
-    writeln!(gz, "transaction_id,tipo,monto,fecha_creacion,fecha_disponibilidad")?;
+    writeln!(
+        gz,
+        "transaction_id,tipo,monto,fecha_creacion,fecha_disponibilidad"
+    )?;
 
     let (mut suma, mut n) = (Decimal::ZERO, 0i64);
     for &(desde, hasta) in &a.tramos {
@@ -147,13 +155,25 @@ fn escribir(db: &PgPool, a: &Alcance, tmp: &Path) -> Result<(), Box<dyn Error + 
                 PAGINA,
             ))?;
             for f in &filas {
-                let creada = f.fecha_creacion.with_timezone(&mx).to_rfc3339_opts(SecondsFormat::Secs, false);
-                writeln!(gz, "{},{},{},{creada},{}", campo(&f.transaction_id), f.tipo, f.monto, a.fecha_disponibilidad)?;
+                let creada = f
+                    .fecha_creacion
+                    .with_timezone(&mx)
+                    .to_rfc3339_opts(SecondsFormat::Secs, false);
+                writeln!(
+                    gz,
+                    "{},{},{},{creada},{}",
+                    campo(&f.transaction_id),
+                    f.tipo,
+                    f.monto,
+                    a.fecha_disponibilidad
+                )?;
                 suma += f.monto;
                 n += 1;
             }
             match filas.last() {
-                Some(f) if filas.len() as i64 == PAGINA => despues = (f.aplicada_en, f.transaction_id.clone()),
+                Some(f) if filas.len() as i64 == PAGINA => {
+                    despues = (f.aplicada_en, f.transaction_id.clone())
+                }
                 _ => break,
             }
         }
@@ -166,7 +186,10 @@ fn escribir(db: &PgPool, a: &Alcance, tmp: &Path) -> Result<(), Box<dyn Error + 
         )
         .into());
     }
-    gz.finish()?.into_inner().map_err(|e| e.into_error())?.sync_all()?;
+    gz.finish()?
+        .into_inner()
+        .map_err(|e| e.into_error())?
+        .sync_all()?;
     Ok(())
 }
 

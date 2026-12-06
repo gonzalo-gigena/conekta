@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use tokio_util::io::ReaderStream;
 
 use crate::{
-    ApiError, AppState, dispersion_job, repositories::DispersionRepository, reportes::Estado,
+    ApiError, AppState, dispersion_job, reportes::Estado, repositories::DispersionRepository,
 };
 
 #[derive(Deserialize)]
@@ -97,12 +97,21 @@ impl DispersionService {
                 // the id is producer data: keep the download name to safe characters
                 let nombre: String = id
                     .chars()
-                    .map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '_' })
+                    .map(|c| {
+                        if c.is_ascii_alphanumeric() || c == '-' {
+                            c
+                        } else {
+                            '_'
+                        }
+                    })
                     .collect();
                 Ok((
                     [
                         (CONTENT_TYPE, "application/gzip".to_string()),
-                        (CONTENT_DISPOSITION, format!("attachment; filename=\"{nombre}.csv.gz\"")),
+                        (
+                            CONTENT_DISPOSITION,
+                            format!("attachment; filename=\"{nombre}.csv.gz\""),
+                        ),
                     ],
                     Body::from_stream(ReaderStream::new(file)),
                 )

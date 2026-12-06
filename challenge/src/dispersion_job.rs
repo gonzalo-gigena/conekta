@@ -64,9 +64,19 @@ pub async fn correr<A: Apis>(
 /// One round for an in-flight dispersion: pay it, or record why not.
 async fn procesar<A: Apis>(db: &PgPool, apis: &A, d: &EnVuelo) -> sqlx::Result<()> {
     match intentar(apis, d).await {
-        Ok(Pago::Ok) => DispersionRepository::resolver(db, &d.company_id, &d.dispersion_id, "pagada", None).await,
+        Ok(Pago::Ok) => {
+            DispersionRepository::resolver(db, &d.company_id, &d.dispersion_id, "pagada", None)
+                .await
+        }
         Ok(Pago::Error(motivo)) => {
-            DispersionRepository::resolver(db, &d.company_id, &d.dispersion_id, "fallida", Some(&motivo)).await
+            DispersionRepository::resolver(
+                db,
+                &d.company_id,
+                &d.dispersion_id,
+                "fallida",
+                Some(&motivo),
+            )
+            .await
         }
         Ok(otro) => {
             let motivo = format!("payout {otro:?}");

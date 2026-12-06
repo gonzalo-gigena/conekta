@@ -150,7 +150,10 @@ impl DispersionRepository {
         .bind(dispersion_id)
         .fetch_all(db)
         .await?;
-        let Some(k) = intentos.iter().position(|i| i.dispersion_id == dispersion_id) else {
+        let Some(k) = intentos
+            .iter()
+            .position(|i| i.dispersion_id == dispersion_id)
+        else {
             return Ok(None);
         };
         let tramos = tramos(&intentos, k);
@@ -346,7 +349,10 @@ mod tests {
     fn retry_takes_the_failed_segment() {
         let v = intentos(&[(10, "fallida", Some(11)), (20, "pagada", Some(21))]);
         assert_eq!(tramos(&v, 0), [(DateTime::UNIX_EPOCH, t(10))]); // its own report still lists them
-        assert_eq!(tramos(&v, 1), [(DateTime::UNIX_EPOCH, t(10)), (t(10), t(20))]);
+        assert_eq!(
+            tramos(&v, 1),
+            [(DateTime::UNIX_EPOCH, t(10)), (t(10), t(20))]
+        );
     }
 
     #[test]
@@ -358,7 +364,10 @@ mod tests {
             (30, "pagada", Some(31)),
         ]);
         assert_eq!(tramos(&v, 1), [(t(10), t(20))]);
-        assert_eq!(tramos(&v, 2), [(DateTime::UNIX_EPOCH, t(10)), (t(20), t(30))]);
+        assert_eq!(
+            tramos(&v, 2),
+            [(DateTime::UNIX_EPOCH, t(10)), (t(20), t(30))]
+        );
     }
 
     #[test]
@@ -369,10 +378,17 @@ mod tests {
             (20, "fallida", Some(21)),
             (30, "pagada", Some(31)),
         ]);
-        assert_eq!(tramos(&v, 1), [(DateTime::UNIX_EPOCH, t(10)), (t(10), t(20))]);
+        assert_eq!(
+            tramos(&v, 1),
+            [(DateTime::UNIX_EPOCH, t(10)), (t(10), t(20))]
+        );
         assert_eq!(
             tramos(&v, 2),
-            [(DateTime::UNIX_EPOCH, t(10)), (t(10), t(20)), (t(20), t(30))]
+            [
+                (DateTime::UNIX_EPOCH, t(10)),
+                (t(10), t(20)),
+                (t(20), t(30))
+            ]
         );
     }
 }
