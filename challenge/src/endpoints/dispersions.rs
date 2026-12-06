@@ -1,4 +1,4 @@
-//! GET /companies/{company_id}/dispersions?fecha=YYYY-MM-DD
+//! GET /companies/{company_id}/dispersions?fecha=YYYY-MM-DD and POST /dispersions/run
 
 use axum::{
     Json,
@@ -8,7 +8,7 @@ use chrono::{DateTime, FixedOffset, NaiveDate, SecondsFormat, Utc};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::{ApiError, AppState, entities::dispersiones};
+use crate::{ApiError, AppState, dispersar, entities::dispersiones};
 
 #[derive(Deserialize)]
 pub struct SearchParams {
@@ -43,6 +43,7 @@ pub async fn company_dispersions_by_date(
                 "resuelta_en": d.resuelta_en.map(fmt),
                 "intentos": d.intentos,
                 "ultimo_error": d.ultimo_error,
+                "reintento_de": d.reintento_de,
             })
         })
         .collect();
@@ -54,3 +55,10 @@ pub async fn company_dispersions_by_date(
     })))
 }
 
+/// Runs the 01:00 job now, for every day up to today: reconciles in-flight payouts
+/// and sends what's pending. For demos and ops; the scheduler does this on its own.
+pub async fn run(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
+    let hoy = dispersar::ahora_mx().date_naive();
+    let creadas = dispersar::correr(&state.db, &*state.apis, hoy, true).await?;
+    Ok(Json(json!({ "creadas": creadas })))
+}

@@ -1,7 +1,8 @@
+mod dispersar;
 mod endpoints;
 mod entities;
 
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
 use axum::{
     Json, Router,
@@ -52,6 +53,7 @@ impl From<sqlx::Error> for ApiError {
 #[derive(Clone)]
 struct AppState {
     db: PgPool, // a pool, cheap to clone
+    apis: Arc<dispersar::Fake>,
 }
 
 fn create_app(state: AppState) -> Router {
@@ -67,6 +69,7 @@ fn create_app(state: AppState) -> Router {
             "/companies/{company_id}/dispersions",
             get(dispersions::company_dispersions_by_date),
         )
+        .route("/dispersions/run", post(dispersions::run))
         .with_state(state)
 }
 
@@ -94,7 +97,11 @@ async fn main() {
         .expect("failed to run migrations");
 
     // build our application with a single route
-    let app = create_app(AppState { db });
+    // sends dispersions at 01:00 and reconciles payouts every minute
+    let apis = Arc::new(dispersar::Fake::default());
+    tokio::spawn(dispersar::programar(db.clone(), apis.clone()));
+
+    let app = create_app(AppState { db, apis });
 
     // run our app with hyper, listening globally on port 3000
     let listener = TcpListener::bind(server_address)
